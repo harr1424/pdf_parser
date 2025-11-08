@@ -3,21 +3,49 @@ use pdf_extract;
 use std::collections::HashMap;
 
 fn main() {
-    let text = pdf_extract::extract_text("walk-in-lab.pdf").unwrap();
-    println!("{}", text);
-
-    let datetime_char_index = text.find("Collection Date/Time: ").unwrap();
-    let datetime_char_offset = String::from("Collection Date/Time: ").len();
-    let begin = datetime_char_index + datetime_char_offset;
-    let collection_date = &text[begin..begin + 10];
-    let date = NaiveDate::parse_from_str(collection_date, "%m/%d/%Y").unwrap();
-
-    println!("{:#?}", date);
-
     let mut map: HashMap<String, Vec<(NaiveDate, f64)>> = HashMap::new();
+    let dir = std::fs::read_dir("labs").expect("Failed to read labs directory");
+
+    for file in dir {
+        if let Ok(f) = file {
+            match pdf_extract::extract_text(f.path()) {
+                Ok(text) => process_file(&mut map, text),
+                Err(e) => eprintln!("Failed to parse file {:#?}: {}", f.path(), e),
+            }
+        }
+    }
+
+    std::fs::write("results.txt", format!("{:#?}", map)).expect("Failed to write results");
+    println!("Wrote results to results.txt");
+}
+
+fn process_file(map: &mut HashMap<String, Vec<(NaiveDate, f64)>>, text: String) {
+    let mut date = NaiveDate::MIN;
+
+    if let Some(datetime_char_index) = text.find("Collection Date/Time: ") {
+        let datetime_char_offset = String::from("Collection Date/Time: ").len();
+        let begin = datetime_char_index + datetime_char_offset;
+        let collection_date = &text[begin..begin + 10];
+        date = NaiveDate::parse_from_str(collection_date, "%m/%d/%Y").unwrap();
+    } else if let Some(datetime_char_index) = text.find("COLLECTED: ") {
+        let datetime_char_offset = String::from("COLLECTED: ").len();
+        let begin = datetime_char_index + datetime_char_offset;
+        let collection_date = &text[begin..begin + 10];
+
+        match NaiveDate::parse_from_str(collection_date, "%m/%d/%Y") {
+            Ok(d) => date = d,
+            Err(e) => {
+                eprintln!("Failed to parse {} into date: {}", collection_date, e);
+                return;
+            }
+        }
+    }
 
     for line in text.lines() {
-        if line.contains(" Final ") && line.contains(" / ") {
+        if line.contains(" Final ") && line.contains(" / ")
+            || (line.trim().chars().last().unwrap_or_default().is_digit(10)
+                && line.trim().len() > 22)
+        {
             let key = get_key(String::from(line)).trim().to_string();
             let value = get_value(tokenize(line));
             let results_vec: &mut Vec<(NaiveDate, f64)> =
@@ -26,11 +54,6 @@ fn main() {
             results_vec.push((date, value));
         }
     }
-
-    println!("{:#?}", map);
-
-    // let text = pdf_extract::extract_text("access-lab.pdf").unwrap();
-    // print!("{}", text);
 }
 
 fn tokenize(line: &str) -> Vec<String> {
