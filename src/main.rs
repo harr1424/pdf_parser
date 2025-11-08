@@ -1,5 +1,6 @@
 use chrono::NaiveDate;
 use pdf_extract;
+use plotters::prelude::*;
 use std::collections::HashMap;
 
 fn main() {
@@ -17,6 +18,77 @@ fn main() {
 
     std::fs::write("results.txt", format!("{:#?}", map)).expect("Failed to write results");
     println!("Wrote results to results.txt");
+
+    match plot_data(&map) {
+        Ok(_) => std::process::exit(0),
+        Err(e) => eprintln!("{}", e),
+    }
+}
+
+fn plot_data(
+    data: &HashMap<String, Vec<(NaiveDate, f64)>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Define the Backend (e.g., a PNG file)
+    let root_area = BitMapBackend::new("multi_plot.png", (1024, 768)).into_drawing_area();
+    root_area.fill(&WHITE)?;
+
+    // Determine the number of plots (rows) and columns (we'll use 1 column for simplicity)
+    let num_plots = data.len();
+    let num_cols = 1;
+
+    // 2. Create Drawing Areas - split the main area evenly
+    let mut areas = root_area.split_evenly((num_plots, num_cols));
+
+    // 3. Iterate and Plot
+    for ((key, series), area) in data.iter().zip(areas.iter_mut()) {
+        if series.is_empty() {
+            continue;
+        }
+
+        // a. Find min/max bounds for axes
+        let min_date = series.iter().map(|(d, _)| *d).min().unwrap();
+        let max_date = series.iter().map(|(d, _)| *d).max().unwrap();
+        let min_val = series.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
+        let max_val = series
+            .iter()
+            .map(|(_, v)| *v)
+            .fold(f64::NEG_INFINITY, f64::max);
+
+        // Add some padding to the y-axis
+        let y_range = max_val - min_val;
+        let y_min = min_val - y_range * 0.1;
+        let y_max = max_val + y_range * 0.1;
+
+        // b. Create a Chart Context
+        let mut chart = ChartBuilder::on(area)
+            .caption(format!("Series: {}", key), ("sans-serif", 20).into_font())
+            .margin(10)
+            .x_label_area_size(40) // Space for dates
+            .y_label_area_size(50)
+            // c. Configure the X-axis for NaiveDate and Y-axis for f64
+            .build_cartesian_2d(min_date..max_date, y_min..y_max)?;
+
+        chart
+            .configure_mesh()
+            .x_desc("Date")
+            .y_desc("Value")
+            .draw()?;
+
+        // d. Draw the data as a LineSeries
+        chart
+            .draw_series(LineSeries::new(
+                series.iter().map(|(d, v)| (*d, *v)), // Data points (NaiveDate, f64)
+                &BLUE,
+            ))?
+            .label(key.clone())
+            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], &BLUE));
+    }
+
+    // Finalize the drawing
+    root_area.present()?;
+    println!("Plot created successfully: multi_plot.png");
+
+    Ok(())
 }
 
 fn process_file(map: &mut HashMap<String, Vec<(NaiveDate, f64)>>, text: String) {
