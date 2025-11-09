@@ -28,65 +28,63 @@ fn main() {
 fn plot_data(
     data: &HashMap<String, Vec<(NaiveDate, f64)>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Define the Backend (e.g., a PNG file)
-    let root_area = BitMapBackend::new("multi_plot.png", (1024, 768)).into_drawing_area();
-    root_area.fill(&WHITE)?;
+    for key in data.keys() {
+        let normalized_key: String = key
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '_' })
+            .collect();
+        let path = format!("plots/{}.png", normalized_key);
+        let root_area = BitMapBackend::new(&path, (1024, 768)).into_drawing_area();
+        root_area.fill(&WHITE)?;
 
-    // Determine the number of plots (rows) and columns (we'll use 1 column for simplicity)
-    let num_plots = data.len();
-    let num_cols = 1;
+        let values = data.get(key);
+        if values.is_some() {
+            let mut sorted_values = values.unwrap().clone();
+            sorted_values.sort_by_key(|(date, _)| *date);
+            
+            let min_date = sorted_values.iter().map(|(d, _)| *d).min().unwrap();
+            let max_date = sorted_values.iter().map(|(d, _)| *d).max().unwrap();
+            let min_val = sorted_values
+                .iter()
+                .map(|(_, v)| *v)
+                .fold(f64::INFINITY, f64::min);
+            let max_val = sorted_values
+                .iter()
+                .map(|(_, v)| *v)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let y_range = max_val - min_val;
+            let y_min = min_val - y_range * 0.1;
+            let y_max = max_val + y_range * 0.1;
 
-    // 2. Create Drawing Areas - split the main area evenly
-    let mut areas = root_area.split_evenly((num_plots, num_cols));
+            let mut chart = ChartBuilder::on(&root_area)
+                .caption(format!("{}", key), ("sans-serif", 20).into_font())
+                .margin(10)
+                .x_label_area_size(40)
+                .y_label_area_size(50)
+                .build_cartesian_2d(min_date..max_date, y_min..y_max)?;
 
-    // 3. Iterate and Plot
-    for ((key, series), area) in data.iter().zip(areas.iter_mut()) {
-        if series.is_empty() {
+            chart
+                .configure_mesh()
+                .x_desc("Date")
+                .y_desc("Value")
+                .draw()?;
+
+            chart
+                .draw_series(LineSeries::new(
+                    sorted_values.iter().map(|(d, v)| (*d, *v)),
+                    &BLUE,
+                ))?
+                .label(key.clone())
+                .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], &BLUE));
+
+            match root_area.present() {
+                Ok(_) => continue, 
+                Err(e) => eprintln!("Error writing {}: {}", normalized_key, e),
+            }
+        } else {
             continue;
         }
-
-        // a. Find min/max bounds for axes
-        let min_date = series.iter().map(|(d, _)| *d).min().unwrap();
-        let max_date = series.iter().map(|(d, _)| *d).max().unwrap();
-        let min_val = series.iter().map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
-        let max_val = series
-            .iter()
-            .map(|(_, v)| *v)
-            .fold(f64::NEG_INFINITY, f64::max);
-
-        // Add some padding to the y-axis
-        let y_range = max_val - min_val;
-        let y_min = min_val - y_range * 0.1;
-        let y_max = max_val + y_range * 0.1;
-
-        // b. Create a Chart Context
-        let mut chart = ChartBuilder::on(area)
-            .caption(format!("Series: {}", key), ("sans-serif", 20).into_font())
-            .margin(10)
-            .x_label_area_size(40) // Space for dates
-            .y_label_area_size(50)
-            // c. Configure the X-axis for NaiveDate and Y-axis for f64
-            .build_cartesian_2d(min_date..max_date, y_min..y_max)?;
-
-        chart
-            .configure_mesh()
-            .x_desc("Date")
-            .y_desc("Value")
-            .draw()?;
-
-        // d. Draw the data as a LineSeries
-        chart
-            .draw_series(LineSeries::new(
-                series.iter().map(|(d, v)| (*d, *v)), // Data points (NaiveDate, f64)
-                &BLUE,
-            ))?
-            .label(key.clone())
-            .legend(|(x, y)| PathElement::new(vec![(x, y), (x + 20, y)], &BLUE));
     }
-
-    // Finalize the drawing
-    root_area.present()?;
-    println!("Plot created successfully: multi_plot.png");
 
     Ok(())
 }
